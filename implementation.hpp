@@ -79,7 +79,6 @@ void writeDataSection(std::ofstream &outFile)
         {
             std::string value = symbol.initialValue.empty() ? "0.0" : symbol.initialValue;
             outFile << "\t" << name << ":\t.float " << value << "\n";
-
         }
     }
     for (auto &[name, symbol] : symbols)
@@ -100,25 +99,74 @@ void emitLabel(const std::string &label)
     code.push_back(label + ":");
 }
 
-void loadToRegister(const Operand &op, const std::string &reg);
-
-void emitConditionalJump(const std::string &branchOp)
+void loadToFloatRegister(const Operand &op, const std::string &reg)
 {
+    code.push_back("l.s " + reg + ", " + op.value);
+}
+
+void loadToRegister(const Operand &op, const std::string &reg)
+{
+    if (op.kind == OperandKind::CONSTANT)
+        code.push_back("li " + reg + ", " + op.value);
+    else
+        code.push_back("lw " + reg + ", " + op.value);
+}
+
+struct FloatComparision
+{
+    std::string instruction; // c.eq.s, c.lt.s or c.le.s
+    bool swapOperands; // a > b is checkes as b < a. Mips has no c.gt.s, c.ge.s
+    std::string branch; // bc1f or bc1t
+};
+
+void emitConditionalJump(const std::string &comparison)
+{
+    static const std::map<std::string, std::string> intBranches{
+        {"==", "bne"},
+        {"!=", "bqe"},
+        {"<", "bge"},
+        {">", "ble"},
+        {"<=", "bgt"},
+        {">=", "blt"},
+    };
+
+    static const std::map<std::string, FloatComparision> floatComparisons{
+        {"==", {"c.eq.s", false, "bc1f"}},
+        {"!=", {"c.eq.s", false, "bc1t"}},
+        {"<", {"c.lt.s", false, "bc1f"}},
+        {">", {"c.lt.s", true, "bc1f"}},
+        {"<=", {"c.le.s", false, "bc1f"}},
+        {">=", {"c.le.s", true, "bc1f"}},
+    };
+
     Operand rightArg = valueStack.top();
     valueStack.pop();
     Operand leftArg = valueStack.top();
     valueStack.pop();
 
-    if (leftArg.type != DataType::INT || rightArg.type != DataType::INT)
+    if (leftArg.type != rightArg.type || leftArg.type == DataType::STRING)
     {
-        std::println("Bison ERR: Only INT values can be compared");
+        std::println("Bison ERR: Only two INT or two REAL values can be compared");
         exit(1);
     }
-    loadToRegister(leftArg, "$t0");
-    loadToRegister(rightArg, "$t1");
-
     std::string falseLabel = newLabel();
-    code.push_back(branchOp + " $t0, $t1, " + falseLabel);
+    if (leftArg.type == DataType::INT)
+    {
+        loadToRegister(leftArg, "$t0");
+        loadToRegister(rightArg, "$t1");
+        code.push_back(intBranches.at(comparison) + " $t0, $t1, " + falseLabel);
+    }
+    else
+    {
+        const FloatComparision &cmp = floatComparisons.at(comparison);
+        loadToFloatRegister(leftArg, "$f0");
+        loadToFloatRegister(rightArg, "$f1");
+        if (cmp.swapOperands)
+            code.push_back(cmp.instruction + " $f1, $f0");
+        else
+            code.push_back(cmp.instruction + " $f0, $f1");
+        code.push_back(cmp.branch + " " + falseLabel);
+    }
     labelStack.push(falseLabel);
 }
 
@@ -168,19 +216,6 @@ DataType resultType(const Operand &left, const Operand &right)
         return left.type;
     std::println("Bison ERR: left and right data types have to be the same");
     exit(1);
-}
-
-void loadToFloatRegister(const Operand &op, const std::string &reg)
-{
-    code.push_back("l.s " + reg + ", " + op.value);
-}
-
-void loadToRegister(const Operand &op, const std::string &reg)
-{
-    if (op.kind == OperandKind::CONSTANT)
-        code.push_back("li " + reg + ", " + op.value);
-    else
-        code.push_back("lw " + reg + ", " + op.value);
 }
 
 void emitAssignment(const std::string &name, const Operand &value)

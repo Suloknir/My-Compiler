@@ -60,15 +60,18 @@ else_begin
     : ELSE { emitElse(); }
     ;
 condition
-    : expression EQ expression      { $$ = "bne"; }
-    | expression NE expression      { $$ = "beq"; }
-    | expression '<' expression     { $$ = "bge"; }
-    | expression '>' expression     { $$ = "ble"; }
-    | expression LE expression      { $$ = "bgt"; }
-    | expression GE expression      { $$ = "blt"; }
+    : expression EQ expression      { $$ = "=="; }
+    | expression NE expression      { $$ = "!="; }
+    | expression '<' expression     { $$ = "<"; }
+    | expression '>' expression     { $$ = ">"; }
+    | expression LE expression      { $$ = "<="; }
+    | expression GE expression      { $$ = ">="; }
     | expression {
-        valueStack.push(Operand{OperandKind::CONSTANT, DataType::INT, "0"});
-        $$ = "beq";
+        Operand zero = (valueStack.top().type == DataType::REAL)
+            ? Operand{OperandKind::CONSTANT, DataType::REAL, newRealConstant("0.0")}
+            : Operand{OperandKind:: CONSTANT, DataType::INT, "0"};
+        valueStack.push(zero);
+        $$ = "!=";
     }
     ;
 expression
@@ -94,6 +97,7 @@ factor
     | REAL_LITERAL {
         Operand op{OperandKind::CONSTANT, DataType::REAL, newRealConstant($1)};
         valueStack.push(op);
+        free($1);
     }
     | STRING_LITERAL {
         Operand op{OperandKind::CONSTANT, DataType::STRING, newStringConstant($1)};
