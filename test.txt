@@ -1,0 +1,30 @@
+float a = 0.0f - 5.0f + (float)15;
+string message;
+string bigger_message = "bigger";
+int i;
+for (i = 0; i < 10; i++)
+{
+    a = a - 2.0f;
+    print(a);
+    print(" ");
+    if (a >= 2.5f)
+        message = bigger_message;
+    else
+        message = "smaller";
+    println(message);
+}
+
+i = 3;
+for(;i > 0;)
+{
+    i--;
+    println("while  equivalent");
+}
+
+float add1 = 0.1f;
+float add2 = 0.2f;
+float add_test = add1 + add2;
+if (add_test != 0.3f)
+    println("!= 0.3f");
+else
+    println("== 0.3f");

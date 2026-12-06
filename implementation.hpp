@@ -120,9 +120,14 @@ std::string newLabel()
     return "LBL." + std::to_string(counter++);
 }
 
-void emitLabel(const std::string &label)
+void addSymbol(const std::string &name, DataType type);
+
+std::string newTemp(DataType type)
 {
-    code.push_back(label + ":");
+    static size_t counter = 1;
+    std::string name = "result." + std::to_string(counter++);
+    addSymbol(name, type);
+    return name;
 }
 
 void loadToFloatRegister(const Operand &op, const std::string &reg)
@@ -164,10 +169,8 @@ void emitConditionalJumpTo(const std::string &comparison, const std::string &fal
     valueStack.pop();
 
     if (leftArg.type != rightArg.type || leftArg.type == DataType::STRING)
-    {
-        std::println("Bison ERR: Only two INT or two REAL values can be compared");
-        exit(1);
-    }
+        semanticError("cannot compare values of a different type");
+
     if (leftArg.type == DataType::INT)
     {
         loadToRegister(leftArg, "$t0");
@@ -192,6 +195,44 @@ void emitConditionalJump(const std::string &comparison)
     std::string falseLabel = newLabel();
     emitConditionalJumpTo(comparison, falseLabel);
     labelStack.push(falseLabel);
+}
+
+void emitCast(DataType targetType)
+{
+    Operand value = valueStack.top();
+    valueStack.pop();
+
+    if (value.type == targetType)
+    {
+        valueStack.push(value);
+        return;
+    }
+    if (value.type == DataType::STRING || targetType == DataType::STRING)
+        semanticError("cannot cast between string and a number");
+
+    Operand result{OperandKind::TEMPORARY, targetType, newTemp(targetType)};
+
+    if (targetType == DataType::REAL)
+    {
+        loadToRegister(value, "$t0");
+        code.emplace_back("mtc1 $t0, $f0");
+        code.emplace_back("cvt.s.w $f0, $f0");
+        code.push_back("s.s $f0, " + result.value);
+    }
+    else
+    {
+        loadToFloatRegister(value, "$f0");
+        code.emplace_back("trunc.w.s $f0, $f0");
+        code.emplace_back("mfc1 $t0, $f0");
+        code.push_back("sw $t0, " + result.value);
+    }
+
+    valueStack.push(result);
+}
+
+void emitLabel(const std::string &label)
+{
+    code.push_back(label + ":");
 }
 
 void emitElse()
@@ -289,14 +330,6 @@ void declareVariable(const std::string &name, DataType type)
     addSymbol(name, type);
 }
 
-std::string newTemp(DataType type)
-{
-    static size_t counter = 1;
-    std::string name = "result." + std::to_string(counter++);
-    addSymbol(name, type);
-    return name;
-}
-
 DataType resultType(const Operand &left, const Operand &right)
 {
     if (left.type == right.type && left.type != DataType::STRING)
@@ -308,7 +341,10 @@ void emitAssignment(const std::string &name, const Operand &value)
 {
     const DataType targetType = getVariableType(name);
     if (targetType != value.type)
+    {
+        std::println("Target Type: {}, Value Type: {}", std::to_string((unsigned)targetType), std::to_string((unsigned)value.type));
         semanticError("cannot assign a value of a different type to '" + name + "'");
+    }
     switch (value.type)
     {
         case DataType::INT:
@@ -365,11 +401,10 @@ void emitTriple(const std::string &asmOp)
             code.push_back("s.s $f0, " + result.value);
             break;
         default:
-            std::println("Bison emitTriple error, unsupported datatype");
-            exit(1);
+            std::println("expression containts unsupported data type");
     }
 
-    std::println("Bison: {} = {} {} {}", result.value, leftArg.value, asmOp, rightArg.value);
+    // std::println("Bison: {} = {} {} {}", result.value, leftArg.value, asmOp, rightArg.value);
 }
 
 void emitPrint(const Operand &op)
@@ -419,8 +454,7 @@ void emitRead(const std::string &name)
             code.push_back("s.s $f0, " + name);
             break;
         case DataType::STRING:
-            std::println("Bison ERR: Read to string is not supported\n");
-            exit(1);
+            semanticError("read to a string data type is not supported");
             break;
     }
 }

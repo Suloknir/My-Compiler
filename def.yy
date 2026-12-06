@@ -107,7 +107,7 @@ condition
 expression
 	: expression '+' term	{ emitTriple("add"); }
 	| expression '-' term	{ emitTriple("sub"); }
-	| term		{std::println("Bison: wyrazenie pojedyncze");}
+	| term		{ }
 	;
 term
 	:term '*' factor	{ emitTriple("mul");}
@@ -134,15 +134,15 @@ factor
         valueStack.push(op);
         free($1);
     }
-	|'(' expression ')'
-	;
+	| '(' expression ')'
+    | '(' type_name ')' factor  { emitCast(static_cast<DataType>($2)); }
+    ;
 declaration
     : type_name ID {
         emitDeclaration($2, static_cast<DataType>($1));
         free($2);
     }
-    | type_name ID '=' expression
-    {
+    | type_name ID '=' expression {
         Operand value = valueStack.top();
         valueStack.pop();
         declareVariable($2, static_cast<DataType>($1));
@@ -182,6 +182,7 @@ command
 %%
 int main(int argc, char *argv[])
 {
+    std::println("Compiling...");
 	yyparse();
     std::ofstream outFile("code.asm");
     writeDataSection(outFile);
