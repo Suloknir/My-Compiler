@@ -1,9 +1,0 @@
-number = 0.7213234992300000002137;
-print("number: ");
-println(number);
-if (number > 0.52)
-{
-    println("inside if (number > 0.52)");
-    print("number + 2.137 = ");
-    println(number + 2.137);
-}

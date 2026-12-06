@@ -17,6 +17,8 @@ int yyerror(const char *, ...);
 \^			{fprintf(yyout, "Flex %d: ^\n", yylineno);return '^';}
 \=			{fprintf(yyout, "Flex %d: =\n", yylineno);
 			 return '=';}
+"++"       {return INC;}
+"--"       {return DEC;}
 ";"       {return ENDLINE;}
 0|[1-9][0-9]*		{
 				fprintf(yyout, "Flex %d: integer\n", yylineno);
@@ -43,6 +45,10 @@ int yyerror(const char *, ...);
             }
 "if"        {return IF;}
 "else"      {return ELSE;}
+"for"       {return FOR;}
+"int"       {return INT_TYPE;}
+"float"     {return FLOAT_TYPE;}
+"string"    {return STRING_TYPE;}
 "=="        {return EQ;}
 "!="        {return NE;}
 "<="        {return LE;}

@@ -5,6 +5,7 @@
 #include <stack>
 #include <map>
 #include <vector>
+#include <cstdint>
 #include <fstream>
 #include <string>
 #define INFILE_ERROR 1
@@ -13,18 +14,19 @@
 extern "C" int yylex();
 extern "C" int yyerror(const char *msg, ...);
 
-enum class DataType
+extern int yylineno;
+
+[[noreturn]] void semanticError(const std::string &message)
+{
+    std::println("Error [Ln {}]: {}", yylineno, message);
+    exit(1);
+}
+
+enum class DataType : uint8_t
 {
     INT,
     REAL,
     STRING,
-};
-
-enum class OperandKind
-{
-    CONSTANT,
-    VARIABLE,
-    TEMPORARY,
 };
 
 struct Symbol
@@ -34,6 +36,13 @@ struct Symbol
     // size_t arraySize;
 };
 
+enum class OperandKind : uint8_t
+{
+    CONSTANT,
+    VARIABLE,
+    TEMPORARY,
+};
+
 struct Operand
 {
     OperandKind kind;
@@ -41,16 +50,32 @@ struct Operand
     std::string value;
 };
 
+struct FloatComparison
+{
+    std::string instruction; // c.eq.s, c.lt.s or c.le.s
+    bool swapOperands; // if true: a > b is checked as b < a
+    std::string branch; // bc1f or bc1t
+};
+
+struct ForLoop
+{
+    std::string conditionalLabel;
+    std::string endLabel;
+    size_t incrementStart = 0;
+    std::vector<std::string> incrementCode;
+};
+
+std::stack<ForLoop> forStack;
 std::stack<Operand> valueStack;
 std::stack<std::string> labelStack;
 std::map<std::string, Symbol> symbols;
 std::vector<std::string> code;
-std::map<std::string, std::string> realConstants; // literal -> name in .data
+std::map<std::string, std::string> realConstants; // 'literal -> name' in .data
 
 std::string newStringConstant(const std::string &literal)
 {
     static size_t counter = 1;
-    std::string name = "str" + std::to_string(counter++);
+    std::string name = "str." + std::to_string(counter++);
     symbols.insert({name, Symbol{DataType::STRING, literal}});
     return name;
 }
@@ -62,7 +87,7 @@ std::string newRealConstant(const std::string &literal)
         return it->second;
 
     static size_t counter = 1;
-    std::string name = "f_var" + std::to_string(counter++);
+    std::string name = "f_var." + std::to_string(counter++);
     symbols.insert({name, Symbol{DataType::REAL, literal}});
     realConstants.insert({literal, name});
     return name;
@@ -73,7 +98,8 @@ void writeDataSection(std::ofstream &outFile)
     outFile << ".data\n";
     for (auto &[name, symbol] : symbols)
     {
-        if (symbol.type == DataType::INT)
+        const bool isStringVariable = symbol.type == DataType::STRING && symbol.initialValue.empty();
+        if (symbol.type == DataType::INT || isStringVariable)
             outFile << "\t" << name << ":\t.word 0\n";
         else if (symbol.type == DataType::REAL)
         {
@@ -83,7 +109,7 @@ void writeDataSection(std::ofstream &outFile)
     }
     for (auto &[name, symbol] : symbols)
     {
-        if (symbol.type == DataType::STRING)
+        if (symbol.type == DataType::STRING && !symbol.initialValue.empty())
             outFile << "\t" << name << ":\t.asciiz " << symbol.initialValue << "\n";
     }
 }
@@ -91,7 +117,7 @@ void writeDataSection(std::ofstream &outFile)
 std::string newLabel()
 {
     static size_t counter = 1;
-    return "LBL" + std::to_string(counter++);
+    return "LBL." + std::to_string(counter++);
 }
 
 void emitLabel(const std::string &label)
@@ -112,25 +138,18 @@ void loadToRegister(const Operand &op, const std::string &reg)
         code.push_back("lw " + reg + ", " + op.value);
 }
 
-struct FloatComparision
-{
-    std::string instruction; // c.eq.s, c.lt.s or c.le.s
-    bool swapOperands; // a > b is checkes as b < a. Mips has no c.gt.s, c.ge.s
-    std::string branch; // bc1f or bc1t
-};
-
-void emitConditionalJump(const std::string &comparison)
+void emitConditionalJumpTo(const std::string &comparison, const std::string &falseLabel)
 {
     static const std::map<std::string, std::string> intBranches{
         {"==", "bne"},
-        {"!=", "bqe"},
+        {"!=", "beq"},
         {"<", "bge"},
         {">", "ble"},
         {"<=", "bgt"},
         {">=", "blt"},
     };
 
-    static const std::map<std::string, FloatComparision> floatComparisons{
+    static const std::map<std::string, FloatComparison> floatComparisons{
         {"==", {"c.eq.s", false, "bc1f"}},
         {"!=", {"c.eq.s", false, "bc1t"}},
         {"<", {"c.lt.s", false, "bc1f"}},
@@ -149,7 +168,6 @@ void emitConditionalJump(const std::string &comparison)
         std::println("Bison ERR: Only two INT or two REAL values can be compared");
         exit(1);
     }
-    std::string falseLabel = newLabel();
     if (leftArg.type == DataType::INT)
     {
         loadToRegister(leftArg, "$t0");
@@ -158,7 +176,7 @@ void emitConditionalJump(const std::string &comparison)
     }
     else
     {
-        const FloatComparision &cmp = floatComparisons.at(comparison);
+        const FloatComparison &cmp = floatComparisons.at(comparison);
         loadToFloatRegister(leftArg, "$f0");
         loadToFloatRegister(rightArg, "$f1");
         if (cmp.swapOperands)
@@ -167,6 +185,12 @@ void emitConditionalJump(const std::string &comparison)
             code.push_back(cmp.instruction + " $f0, $f1");
         code.push_back(cmp.branch + " " + falseLabel);
     }
+}
+
+void emitConditionalJump(const std::string &comparison)
+{
+    std::string falseLabel = newLabel();
+    emitConditionalJumpTo(comparison, falseLabel);
     labelStack.push(falseLabel);
 }
 
@@ -185,6 +209,66 @@ void emitIfEnd()
     labelStack.pop();
 }
 
+void emitForStart()
+{
+    ForLoop loop;
+    loop.conditionalLabel = newLabel();
+    loop.endLabel = newLabel();
+    emitLabel(loop.conditionalLabel);
+    forStack.push(loop);
+}
+
+void emitForCondition(const std::string &comparison)
+{
+    emitConditionalJumpTo(comparison, forStack.top().endLabel);
+}
+
+void beginForIncrement()
+{
+    forStack.top().incrementStart = code.size();
+}
+
+// cut the increment out of the code to paste after the body
+void endForIncrement()
+{
+    ForLoop &loop = forStack.top();
+    auto start = code.begin() + static_cast<long long>(loop.incrementStart);
+    loop.incrementCode.assign(start, code.end());
+    code.erase(start, code.end());
+}
+
+void emitForEnd()
+{
+    ForLoop &loop = forStack.top();
+    code.insert(code.end(), loop.incrementCode.begin(), loop.incrementCode.end());
+    code.push_back("b " + loop.conditionalLabel);
+    emitLabel(loop.endLabel);
+    forStack.pop();
+}
+
+DataType getVariableType(const std::string &name);
+
+void emitIncrement(const std::string &name, const std::string &asmOp)
+{
+    const DataType type = getVariableType(name);
+    switch (type)
+    {
+        case DataType::INT:
+            code.push_back("lw $t0, " + name);
+            code.push_back(asmOp + "i $t0, $t0, 1");
+            code.push_back("sw $t0, " + name);
+            break;
+        case DataType::REAL:
+            code.push_back("l.s $f0, " + name);
+            code.push_back("l.s $f1, " + newRealConstant("1.0"));
+            code.push_back(asmOp + ".s $f0, $f0, $f1");
+            code.push_back("s.s $f0, " + name);
+            break;
+        default:
+            semanticError("unsupported datatype for " + asmOp == "add" ? "incrementation" : "decrementation");
+    }
+}
+
 void addSymbol(const std::string &name, DataType type)
 {
     symbols.insert({name, Symbol{type, ""}});
@@ -194,18 +278,21 @@ DataType getVariableType(const std::string &name)
 {
     auto it = symbols.find(name);
     if (it == symbols.end())
-    {
-        // todo
-        addSymbol(name, DataType::INT);
-        return DataType::INT;
-    }
+        semanticError("use of undeclared identifier '" + name + "'");
     return it->second.type;
+}
+
+void declareVariable(const std::string &name, DataType type)
+{
+    if (symbols.contains(name))
+        semanticError("redefinition of '" + name + "'");
+    addSymbol(name, type);
 }
 
 std::string newTemp(DataType type)
 {
     static size_t counter = 1;
-    std::string name = "result" + std::to_string(counter++);
+    std::string name = "result." + std::to_string(counter++);
     addSymbol(name, type);
     return name;
 }
@@ -214,25 +301,14 @@ DataType resultType(const Operand &left, const Operand &right)
 {
     if (left.type == right.type && left.type != DataType::STRING)
         return left.type;
-    std::println("Bison ERR: left and right data types have to be the same");
-    exit(1);
+    semanticError("cannot assign a value of a different type");
 }
 
 void emitAssignment(const std::string &name, const Operand &value)
 {
-    if (value.type == DataType::STRING)
-    {
-        std::println("Bison ERR: Assigning to string is not supported");
-        exit(1);
-    }
-    auto it = symbols.find(name);
-    if (it != symbols.end() && it->second.type != value.type)
-    {
-        std::println("Bison ERR: Cannot assign a value of a different type to '{}'", name);
-        exit(1);
-    }
-    addSymbol(name, value.type);
-
+    const DataType targetType = getVariableType(name);
+    if (targetType != value.type)
+        semanticError("cannot assign a value of a different type to '" + name + "'");
     switch (value.type)
     {
         case DataType::INT:
@@ -243,8 +319,23 @@ void emitAssignment(const std::string &name, const Operand &value)
             loadToFloatRegister(value, "$f0");
             code.push_back("s.s $f0, " + name);
             break;
-        default:
-            std::println("Bison ERR: emitAssignment() unsupported data type");
+        case DataType::STRING:
+            if (value.kind == OperandKind::CONSTANT)
+                code.push_back("la $t0, " + value.value);
+            else
+                code.push_back("lw $t0, " + value.value);
+            code.push_back("sw $t0, " + name);
+            break;
+    }
+}
+
+void emitDeclaration(const std::string &name, DataType type)
+{
+    declareVariable(name, type);
+    if (type == DataType::STRING)
+    {
+        Operand empty{OperandKind::CONSTANT, DataType::STRING, newStringConstant("\"\"")};
+        emitAssignment(name, empty);
     }
 }
 
@@ -294,7 +385,10 @@ void emitPrint(const Operand &op)
             code.emplace_back("li $v0, 2");
             break;
         case DataType::STRING:
-            code.push_back("la $a0, " + op.value);
+            if (op.kind == OperandKind::CONSTANT)
+                code.push_back("la $a0, " + op.value);
+            else
+                code.push_back("lw $a0, " + op.value);
             code.emplace_back("li $v0, 4");
             break;
     }
