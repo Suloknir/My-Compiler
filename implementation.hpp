@@ -33,7 +33,7 @@ struct Symbol
 {
     DataType type;
     std::string initialValue;
-    // size_t arraySize;
+    size_t arraySize; // 0 = not an array
 };
 
 enum class OperandKind : uint8_t
@@ -76,7 +76,7 @@ std::string newStringConstant(const std::string &literal)
 {
     static size_t counter = 1;
     std::string name = "str." + std::to_string(counter++);
-    symbols.insert({name, Symbol{DataType::STRING, literal}});
+    symbols.insert({name, Symbol{DataType::STRING, literal, 0}});
     return name;
 }
 
@@ -88,7 +88,7 @@ std::string newRealConstant(const std::string &literal)
 
     static size_t counter = 1;
     std::string name = "f_var." + std::to_string(counter++);
-    symbols.insert({name, Symbol{DataType::REAL, literal}});
+    symbols.insert({name, Symbol{DataType::REAL, literal, 0}});
     realConstants.insert({literal, name});
     return name;
 }
@@ -99,7 +99,9 @@ void writeDataSection(std::ofstream &outFile)
     for (auto &[name, symbol] : symbols)
     {
         const bool isStringVariable = symbol.type == DataType::STRING && symbol.initialValue.empty();
-        if (symbol.type == DataType::INT || isStringVariable)
+        if (symbol.arraySize > 0)
+            outFile << "\t" << name << ":\t.space " << symbol.arraySize * 4 << "\n";
+        else if (symbol.type == DataType::INT || isStringVariable)
             outFile << "\t" << name << ":\t.word 0\n";
         else if (symbol.type == DataType::REAL)
         {
@@ -312,7 +314,7 @@ void emitIncrement(const std::string &name, const std::string &asmOp)
 
 void addSymbol(const std::string &name, DataType type)
 {
-    symbols.insert({name, Symbol{type, ""}});
+    symbols.insert({name, Symbol{type, "", 0}});
 }
 
 DataType getVariableType(const std::string &name)
@@ -320,6 +322,8 @@ DataType getVariableType(const std::string &name)
     auto it = symbols.find(name);
     if (it == symbols.end())
         semanticError("use of undeclared identifier '" + name + "'");
+    if (it->second.arraySize > 0)
+        semanticError("'" + name + "' is an array, use " + name + "[index]");
     return it->second.type;
 }
 
@@ -328,6 +332,91 @@ void declareVariable(const std::string &name, DataType type)
     if (symbols.contains(name))
         semanticError("redefinition of '" + name + "'");
     addSymbol(name, type);
+}
+
+const Symbol &getArray(const std::string &name)
+{
+    auto it = symbols.find(name);
+    if (it == symbols.end())
+        semanticError("use of undeclared identifier '" + name + "'");
+    if (it->second.arraySize == 0)
+        semanticError("'" + name + "' is not an array");
+    return it->second;
+}
+
+void declareArray(const std::string &name, DataType type, int size)
+{
+    if (type == DataType::STRING)
+        semanticError("arrays of strings are not supported");
+    if (size <= 0)
+        semanticError("'" + name + "' declared as an array with non positive size");
+    if (symbols.contains(name))
+        semanticError("redefinition of '" + name + "'");
+    symbols.insert({name, Symbol{type, "", static_cast<size_t>(size)}});
+}
+
+void emitElementAddress(const std::string &name, const Operand &index)
+{
+    const Symbol &array = getArray(name);
+    if (index.type != DataType::INT)
+        semanticError("array index is not an integer");
+    if (index.kind == OperandKind::CONSTANT)
+    {
+        int value = std::stoi(index.value);
+        if (value < 0 || static_cast<size_t>(value) >= array.arraySize)
+            semanticError("index " + index.value + " is out of bounds of '" + name + "'");
+    }
+
+    loadToRegister(index, "$t2");
+    code.emplace_back("sll $t2, $t2, 2");
+    code.push_back("la $t1, " + name);
+    code.emplace_back("add $t1, $t1, $t2");
+}
+
+void emitArrayLoad(const std::string &name)
+{
+    Operand index = valueStack.top();
+    valueStack.pop();
+
+    DataType type = getArray(name).type;
+    Operand result{OperandKind::TEMPORARY, type, newTemp(type)};
+
+    emitElementAddress(name, index);
+    if (type == DataType::INT)
+    {
+        code.emplace_back("lw $t0, 0($t1)");
+        code.push_back("sw $t0, " + result.value);
+    }
+    else
+    {
+        code.emplace_back("l.s $f0, 0($t1)");
+        code.push_back("s.s $f0, " + result.value);
+    }
+    valueStack.push(result);
+}
+
+void emitArrayStore(const std::string &name)
+{
+    Operand value = valueStack.top();
+    valueStack.pop();
+    Operand index = valueStack.top();
+    valueStack.pop();
+
+    DataType type = getArray(name).type;
+    if (value.type != type)
+        semanticError("cannot assign a value of a different type to an element of '" + name + "'");
+
+    if (type == DataType::INT)
+        loadToRegister(value, "$t0");
+    else
+        loadToFloatRegister(value, "$f0");
+
+    emitElementAddress(name, index);
+
+    if (type == DataType::INT)
+        code.emplace_back("sw $t0, 0($t1)");
+    else
+        code.emplace_back("s.s $f0, 0($t1)");
 }
 
 DataType resultType(const Operand &left, const Operand &right)
@@ -342,7 +431,9 @@ void emitAssignment(const std::string &name, const Operand &value)
     const DataType targetType = getVariableType(name);
     if (targetType != value.type)
     {
-        std::println("Target Type: {}, Value Type: {}", std::to_string((unsigned)targetType), std::to_string((unsigned)value.type));
+        std::println("Target Type: {}, Value Type: {}",
+            std::to_string((unsigned)targetType),
+            std::to_string((unsigned)value.type));
         semanticError("cannot assign a value of a different type to '" + name + "'");
     }
     switch (value.type)

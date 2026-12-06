@@ -115,11 +115,15 @@ term
 	|factor
 	;
 factor
-	:ID	{
+	: ID	{
         Operand op{OperandKind::VARIABLE, getVariableType($1), $1};
         valueStack.push(op);
         free($1);
     } 
+    | ID '[' expression ']' {
+        emitArrayLoad($1);
+        free($1);
+    }
 	| NUM {
         Operand op{OperandKind::CONSTANT, DataType::INT, std::to_string($1)};
         valueStack.push(op);
@@ -149,6 +153,10 @@ declaration
         emitAssignment($2, value);
         free($2);
     }
+    | type_name ID '[' NUM ']' {
+        declareArray($2, static_cast<DataType>($1), $4);
+        free($2);
+    }
     ;
 type_name
     :   INT_TYPE { $$ = static_cast<int>(DataType::INT); }
@@ -160,6 +168,10 @@ assignment
         Operand value = valueStack.top();
         valueStack.pop();
         emitAssignment($1, value);
+        free($1);
+    }
+    | ID '[' expression ']' '=' expression {
+        emitArrayStore($1);
         free($1);
     }
     ;

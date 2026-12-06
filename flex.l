@@ -50,6 +50,8 @@ int yyerror(const char *, ...);
 ">"         {return '>';}
 "{"         {return '{';}
 "}"         {return '}';}
+"["         {return '[';}
+"]"         {return ']';}
 [A-Za-z_][A-Za-z0-9_]*	{
 				// fprintf(yyout, "Flex %d: nazwa\n", yylineno);
 				yylval.text = strdup(yytext);

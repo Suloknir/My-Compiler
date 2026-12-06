@@ -1,0 +1,10 @@
+float array[5];
+int i;
+for(i = 0 ;array[4] == 0.0f; i++)
+{
+    print("Before: ");
+    print(array[i]);
+    array[i] = (float)(i + 1);
+    print(" After: ");
+    println(array[i]);
+}
