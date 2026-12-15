@@ -16,7 +16,7 @@ extern "C" int yyerror(const char *msg, ...);
 
 extern int yylineno;
 
-[[noreturn]] void semanticError(const std::string &message)
+[[noreturn]] inline void semanticError(const std::string &message)
 {
     std::println("Error [Ln {}]: {}", yylineno, message);
     exit(1);
@@ -65,14 +65,14 @@ struct ForLoop
     std::vector<std::string> incrementCode;
 };
 
-std::stack<ForLoop> forStack;
-std::stack<Operand> valueStack;
-std::stack<std::string> labelStack;
-std::map<std::string, Symbol> symbols;
-std::vector<std::string> code;
-std::map<std::string, std::string> realConstants; // 'literal -> name' in .data
+inline std::stack<ForLoop> forStack;
+inline std::stack<Operand> valueStack;
+inline std::stack<std::string> labelStack;
+inline std::map<std::string, Symbol> symbols;
+inline std::vector<std::string> code;
+inline std::map<std::string, std::string> realConstants; /// literal -> name in .data
 
-std::string newStringConstant(const std::string &literal)
+inline std::string newStringConstant(const std::string &literal)
 {
     static size_t counter = 1;
     std::string name = "str." + std::to_string(counter++);
@@ -80,7 +80,7 @@ std::string newStringConstant(const std::string &literal)
     return name;
 }
 
-std::string newRealConstant(const std::string &literal)
+inline std::string newRealConstant(const std::string &literal)
 {
     auto it = realConstants.find(literal);
     if (it != realConstants.end())
@@ -93,7 +93,7 @@ std::string newRealConstant(const std::string &literal)
     return name;
 }
 
-void writeDataSection(std::ofstream &outFile)
+inline void writeDataSection(std::ofstream &outFile)
 {
     outFile << ".data\n";
     for (auto &[name, symbol] : symbols)
@@ -116,15 +116,15 @@ void writeDataSection(std::ofstream &outFile)
     }
 }
 
-std::string newLabel()
+inline std::string newLabel()
 {
     static size_t counter = 1;
     return "LBL." + std::to_string(counter++);
 }
 
-void addSymbol(const std::string &name, DataType type);
+inline void addSymbol(const std::string &name, DataType type);
 
-std::string newTemp(DataType type)
+inline std::string newTemp(DataType type)
 {
     static size_t counter = 1;
     std::string name = "result." + std::to_string(counter++);
@@ -132,12 +132,12 @@ std::string newTemp(DataType type)
     return name;
 }
 
-void loadToFloatRegister(const Operand &op, const std::string &reg)
+inline void loadToFloatRegister(const Operand &op, const std::string &reg)
 {
     code.push_back("l.s " + reg + ", " + op.value);
 }
 
-void loadToRegister(const Operand &op, const std::string &reg)
+inline void loadToRegister(const Operand &op, const std::string &reg)
 {
     if (op.kind == OperandKind::CONSTANT)
         code.push_back("li " + reg + ", " + op.value);
@@ -145,7 +145,7 @@ void loadToRegister(const Operand &op, const std::string &reg)
         code.push_back("lw " + reg + ", " + op.value);
 }
 
-void emitConditionalJumpTo(const std::string &comparison, const std::string &falseLabel)
+inline void emitConditionalJumpTo(const std::string &comparison, const std::string &falseLabel)
 {
     static const std::map<std::string, std::string> intBranches{
         {"==", "bne"},
@@ -192,14 +192,14 @@ void emitConditionalJumpTo(const std::string &comparison, const std::string &fal
     }
 }
 
-void emitConditionalJump(const std::string &comparison)
+inline void emitConditionalJump(const std::string &comparison)
 {
     std::string falseLabel = newLabel();
     emitConditionalJumpTo(comparison, falseLabel);
     labelStack.push(falseLabel);
 }
 
-void emitCast(DataType targetType)
+inline void emitCast(DataType targetType)
 {
     Operand value = valueStack.top();
     valueStack.pop();
@@ -232,12 +232,12 @@ void emitCast(DataType targetType)
     valueStack.push(result);
 }
 
-void emitLabel(const std::string &label)
+inline void emitLabel(const std::string &label)
 {
     code.push_back(label + ":");
 }
 
-void emitElse()
+inline void emitElse()
 {
     std::string endLabel = newLabel();
     code.push_back("b " + endLabel);
@@ -246,13 +246,13 @@ void emitElse()
     labelStack.push(endLabel);
 }
 
-void emitIfEnd()
+inline void emitIfEnd()
 {
     emitLabel(labelStack.top());
     labelStack.pop();
 }
 
-void emitForStart()
+inline void emitForStart()
 {
     ForLoop loop;
     loop.conditionalLabel = newLabel();
@@ -261,18 +261,18 @@ void emitForStart()
     forStack.push(loop);
 }
 
-void emitForCondition(const std::string &comparison)
+inline void emitForCondition(const std::string &comparison)
 {
     emitConditionalJumpTo(comparison, forStack.top().endLabel);
 }
 
-void beginForIncrement()
+inline void beginForIncrement()
 {
     forStack.top().incrementStart = code.size();
 }
 
 // cut the increment out of the code to paste after the body
-void endForIncrement()
+inline void endForIncrement()
 {
     ForLoop &loop = forStack.top();
     auto start = code.begin() + static_cast<long long>(loop.incrementStart);
@@ -280,7 +280,7 @@ void endForIncrement()
     code.erase(start, code.end());
 }
 
-void emitForEnd()
+inline void emitForEnd()
 {
     ForLoop &loop = forStack.top();
     code.insert(code.end(), loop.incrementCode.begin(), loop.incrementCode.end());
@@ -289,9 +289,9 @@ void emitForEnd()
     forStack.pop();
 }
 
-DataType getVariableType(const std::string &name);
+inline DataType getVariableType(const std::string &name);
 
-void emitIncrement(const std::string &name, const std::string &asmOp)
+inline void emitIncrement(const std::string &name, const std::string &asmOp)
 {
     const DataType type = getVariableType(name);
     switch (type)
@@ -308,16 +308,16 @@ void emitIncrement(const std::string &name, const std::string &asmOp)
             code.push_back("s.s $f0, " + name);
             break;
         default:
-            semanticError("unsupported datatype for " + asmOp == "add" ? "incrementation" : "decrementation");
+            semanticError(std::string("unsupported datatype for ") + (asmOp == "add" ? "incrementation" : "decrementation"));
     }
 }
 
-void addSymbol(const std::string &name, DataType type)
+inline void addSymbol(const std::string &name, DataType type)
 {
     symbols.insert({name, Symbol{type, "", 0}});
 }
 
-DataType getVariableType(const std::string &name)
+inline DataType getVariableType(const std::string &name)
 {
     auto it = symbols.find(name);
     if (it == symbols.end())
@@ -327,14 +327,14 @@ DataType getVariableType(const std::string &name)
     return it->second.type;
 }
 
-void declareVariable(const std::string &name, DataType type)
+inline void declareVariable(const std::string &name, DataType type)
 {
     if (symbols.contains(name))
         semanticError("redefinition of '" + name + "'");
     addSymbol(name, type);
 }
 
-const Symbol &getArray(const std::string &name)
+inline const Symbol &getArray(const std::string &name)
 {
     auto it = symbols.find(name);
     if (it == symbols.end())
@@ -344,7 +344,7 @@ const Symbol &getArray(const std::string &name)
     return it->second;
 }
 
-void declareArray(const std::string &name, DataType type, int size)
+inline void declareArray(const std::string &name, DataType type, int size)
 {
     if (type == DataType::STRING)
         semanticError("arrays of strings are not supported");
@@ -355,7 +355,7 @@ void declareArray(const std::string &name, DataType type, int size)
     symbols.insert({name, Symbol{type, "", static_cast<size_t>(size)}});
 }
 
-void emitElementAddress(const std::string &name, const Operand &index)
+inline void emitElementAddress(const std::string &name, const Operand &index)
 {
     const Symbol &array = getArray(name);
     if (index.type != DataType::INT)
@@ -373,7 +373,7 @@ void emitElementAddress(const std::string &name, const Operand &index)
     code.emplace_back("add $t1, $t1, $t2");
 }
 
-void emitArrayLoad(const std::string &name)
+inline void emitArrayLoad(const std::string &name)
 {
     Operand index = valueStack.top();
     valueStack.pop();
@@ -395,7 +395,7 @@ void emitArrayLoad(const std::string &name)
     valueStack.push(result);
 }
 
-void emitArrayStore(const std::string &name)
+inline void emitArrayStore(const std::string &name)
 {
     Operand value = valueStack.top();
     valueStack.pop();
@@ -419,14 +419,14 @@ void emitArrayStore(const std::string &name)
         code.emplace_back("s.s $f0, 0($t1)");
 }
 
-DataType resultType(const Operand &left, const Operand &right)
+inline DataType resultType(const Operand &left, const Operand &right)
 {
     if (left.type == right.type && left.type != DataType::STRING)
         return left.type;
     semanticError("cannot assign a value of a different type");
 }
 
-void emitAssignment(const std::string &name, const Operand &value)
+inline void emitAssignment(const std::string &name, const Operand &value)
 {
     const DataType targetType = getVariableType(name);
     if (targetType != value.type)
@@ -456,7 +456,7 @@ void emitAssignment(const std::string &name, const Operand &value)
     }
 }
 
-void emitDeclaration(const std::string &name, DataType type)
+inline void emitDeclaration(const std::string &name, DataType type)
 {
     declareVariable(name, type);
     if (type == DataType::STRING)
@@ -466,7 +466,7 @@ void emitDeclaration(const std::string &name, DataType type)
     }
 }
 
-void emitTriple(const std::string &asmOp)
+inline void emitTriple(const std::string &asmOp)
 {
     Operand rightArg = valueStack.top();
     valueStack.pop();
@@ -498,7 +498,7 @@ void emitTriple(const std::string &asmOp)
     // std::println("Bison: {} = {} {} {}", result.value, leftArg.value, asmOp, rightArg.value);
 }
 
-void emitPrint(const Operand &op)
+inline void emitPrint(const Operand &op)
 {
     switch (op.type)
     {
@@ -521,7 +521,7 @@ void emitPrint(const Operand &op)
     code.emplace_back("syscall");
 }
 
-void emitPrintln(const Operand &op)
+inline void emitPrintln(const Operand &op)
 {
     emitPrint(op);
     code.emplace_back("li $a0, 10");
@@ -529,7 +529,7 @@ void emitPrintln(const Operand &op)
     code.emplace_back("syscall");
 }
 
-void emitRead(const std::string &name)
+inline void emitRead(const std::string &name)
 {
     DataType type = getVariableType(name);
     switch (type)
